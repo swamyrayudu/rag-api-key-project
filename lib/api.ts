@@ -9,6 +9,7 @@ export class ApiError extends Error {
   }
 }
 
+
 /** Calls our API. The login cookie is sent automatically because the API is on the same domain. */
 export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
   let response: Response;
