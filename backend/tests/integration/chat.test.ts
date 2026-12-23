@@ -1,0 +1,139 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { NO_ANSWER } from "../../src/services/answer.service.ts";
+import { GeminiError } from "../../src/services/gemini.service.ts";
+import { makePdf } from "../helpers/pdf.ts";
+import { createTestApp, type TestApp } from "../helpers/test-app.ts";
+
+type Agent = Awaited<ReturnType<TestApp["signIn"]>>;
+let t: TestApp;
+let alice: Agent;
+let kb: string;
+let documentId: string;
+
+beforeAll(async () => {
+  t = await createTestApp();
+  alice = await t.signIn("alice");
+  kb = await t.createKb(alice, "Laptop");
+  const pdf = await makePdf(["The laptop warranty lasts 24 months.", "The battery charges in 90 minutes."]);
+  documentId = (await t.upload(alice, kb, pdf, "laptop.pdf")).body.document.id;
+  await t.processor.process(documentId);
+});
+afterAll(() => t.close());
+beforeEach(() => {
+  t.generator.calls = [];
+  t.generator.reply = "It lasts 24 months [1].";
+});
+
+const start = (agent: Agent, question: string, knowledgeBaseId = kb) =>
+  agent.post("/api/v1/conversations").send({ knowledgeBaseId, question });
+
+describe("asking questions", () => {
+  it("answers from the best passage and names the document and page", async () => {
+    const { body } = await start(alice, "How long is the laptop warranty?").expect(201);
+    expect(body.conversation.title).toBe("How long is the laptop warranty?");
+    expect(body.messages.map((m: { role: string }) => m.role)).toEqual(["user", "assistant"]);
+    expect(body.messages[1].sources).toEqual([
+      expect.objectContaining({ citation: 1, documentId, filename: "laptop.pdf", pageNumber: 1 }),
+    ]);
+    const [call] = t.generator.calls;
+    expect(call!.prompt).toContain("The laptop warranty lasts 24 months.");
+    expect(call!.prompt).toContain("Question: How long is the laptop warranty?");
+  });
+
+  it("does not call Gemini when nothing relevant is found", async () => {
+    const { body } = await start(alice, "Who painted Mona Lisa?").expect(201);
+    expect(body.messages[1]).toMatchObject({ content: NO_ANSWER, sources: [] });
+    expect(t.generator.calls).toHaveLength(0);
+  });
+
+  it("uses the previous question to understand a follow-up, and keeps the history in order", async () => {
+    const { conversation } = (await start(alice, "How long is the laptop warranty?")).body;
+    const path = `/api/v1/conversations/${conversation.id}`;
+    await alice.post(`${path}/messages`).send({ question: "And why?" }).expect(201);
+    const followUp = t.generator.calls[1]!;
+    expect(followUp.prompt).toContain("warranty lasts 24 months"); // found through the earlier question
+    expect(followUp.history).toHaveLength(2);
+    const { messages } = (await alice.get(path).expect(200)).body;
+    expect(messages.map((m: { content: string }) => m.content)).toEqual([
+      "How long is the laptop warranty?",
+      "It lasts 24 months [1].",
+      "And why?",
+      "It lasts 24 months [1].",
+    ]);
+  });
+
+  it("reports AI errors clearly and saves nothing", async () => {
+    const count = async () => (await alice.get("/api/v1/conversations")).body.conversations.length;
+    const before = await count();
+    t.generator.reply = new GeminiError("daily_quota");
+    const { body } = await start(alice, "How long is the laptop warranty?").expect(429);
+    expect(body.error).toMatchObject({ code: "AI_DAILY_QUOTA" });
+    expect(await count()).toBe(before);
+  });
+
+  it("searches only the selected knowledge base", async () => {
+    const other = await t.createKb(alice, "Empty");
+    const { body } = await start(alice, "How long is the laptop warranty?", other).expect(201);
+    expect(body.messages[1].content).toBe(NO_ANSWER);
+  });
+
+  it("can rename and delete a conversation", async () => {
+    const { conversation } = (await start(alice, "Battery minutes?")).body;
+    const path = `/api/v1/conversations/${conversation.id}`;
+    await alice.patch(path).send({ title: "Battery" }).expect(200);
+    await alice.delete(path).expect(204);
+    await alice.get(path).expect(404);
+  });
+});
+
+describe("one user cannot reach another user's data", () => {
+  it("answers 404 for every route that takes an id", async () => {
+    const { conversation } = (await start(alice, "How long is the laptop warranty?")).body;
+    const mallory = await t.signIn("mallory");
+    const v1 = "/api/v1";
+    const attempts = [
+      mallory.get(`${v1}/knowledge-bases/${kb}`),
+      mallory.patch(`${v1}/knowledge-bases/${kb}`).send({ name: "mine" }),
+      mallory.delete(`${v1}/knowledge-bases/${kb}`),
+      mallory.post(`${v1}/knowledge-bases/${kb}/uploads`).send({ filename: "a.pdf", fileSize: 5 }),
+      mallory.get(`${v1}/documents?knowledgeBaseId=${kb}`),
+      mallory.get(`${v1}/documents/${documentId}`),
+      mallory.post(`${v1}/documents/${documentId}/retry`),
+      mallory.delete(`${v1}/documents/${documentId}`),
+      mallory.get(`${v1}/conversations/${conversation.id}`),
+      mallory.patch(`${v1}/conversations/${conversation.id}`).send({ title: "mine" }),
+      mallory.post(`${v1}/conversations/${conversation.id}/messages`).send({ question: "hi" }),
+      mallory.delete(`${v1}/conversations/${conversation.id}`),
+      start(mallory, "How long is the laptop warranty?"),
+    ];
+    for (const attempt of attempts) expect((await attempt).status).toBe(404);
+    for (const list of ["knowledge-bases", "documents", "conversations"]) {
+      expect(Object.values((await mallory.get(`${v1}/${list}`)).body)).toEqual([[]]);
+    }
+    await alice.get(`${v1}/documents/${documentId}`).expect(200);
+    await alice.get(`${v1}/conversations/${conversation.id}`).expect(200);
+  });
+
+  it("does not accept someone else's upload ticket", async () => {
+    const mallory = await t.signIn("mallory");
+    const { ticket } = (
+      await alice.post(`/api/v1/knowledge-bases/${kb}/uploads`).send({ filename: "a.pdf", fileSize: 5 })
+    ).body;
+    await mallory.post("/api/v1/uploads/complete").send({ ticket }).expect(400);
+  });
+
+  it("is also refused by the database itself", async () => {
+    const mallory = await t.signIn("mallory");
+    const malloryId = (await mallory.get("/api/v1/me")).body.user.id;
+    await expect(
+      t.client.query(
+        "insert into documents (knowledge_base_id, user_id, filename, storage_path, file_size) values ($1, $2, 'x', 'x', 1)",
+        [kb, malloryId],
+      ),
+    ).rejects.toThrow(/documents_kb_owner_fk/);
+    const { rows } = await t.client.query(
+      "select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity",
+    );
+    expect(rows).toEqual([]); // row level security is on everywhere
+  });
+});
