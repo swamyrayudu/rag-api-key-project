@@ -3,6 +3,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   experimental: {
     agentFeedback: true,
+    // Pages wait for the sign-in check, so "is this page instant?" warnings do not apply to them.
+    instantInsights: { validationLevel: "manual-warning" },
   },
   cacheComponents: true,
   partialPrefetching: true,

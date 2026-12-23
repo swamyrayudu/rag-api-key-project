@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "vercel:database": "node --env-file=.env scripts/update-vercel-database.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
