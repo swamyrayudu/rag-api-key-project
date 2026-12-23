@@ -98,7 +98,10 @@ Google only normalises the 3072 size, so we normalise the 768 vectors ourselves.
 3. Nothing relevant? Say so **without calling Gemini**. That saves quota and prevents invented answers.
 4. Otherwise send numbered passages plus the question to Gemini Flash, with instructions to use only
    those passages and cite them as `[1]`, `[2]`.
-5. Match the citations back to file names and page numbers and save the conversation.
+5. While Gemini writes, each piece of text goes straight to the browser (Server-Sent Events), which types it out.
+   A client that does not ask for `text/event-stream`, such as Postman, gets one JSON reply at the end instead.
+6. Match the citations back to file names and page numbers and save the conversation. If Google breaks
+   an answer off halfway, the text is cleared and written again. An unfinished answer is never saved.
 
 ## 6. Security
 

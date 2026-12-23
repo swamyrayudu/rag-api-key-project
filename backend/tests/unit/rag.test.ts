@@ -129,17 +129,33 @@ describe("backup chat model", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   /** Replies per model with an HTTP status. Returns the models that were asked, in order. */
-  function setup(statuses: Record<string, number>) {
+  function follow() {
+    const seen: string[] = [];
+    return { seen, progress: { text: (piece: string) => seen.push(piece), restart: () => seen.push("RESTART") } };
+  }
+
+  function setup(statuses: Record<string, number>, breaksOff?: string) {
     const asked: string[] = [];
     vi.stubGlobal("fetch", async (url: string | URL | Request) => {
       const model = /models\/([^:]+):/.exec(url instanceof Request ? url.url : String(url))![1]!;
       asked.push(model);
       const status = statuses[model]!;
-      const body =
-        status === 200
-          ? { candidates: [{ content: { role: "model", parts: [{ text: `from ${model}` }] }, finishReason: "STOP" }] }
-          : { error: { code: status, message: status === 429 ? "GenerateRequestsPerDay" : "error" } };
-      return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+      if (status !== 200) {
+        const error = { code: status, message: status === 429 ? "GenerateRequestsPerDay" : "error" };
+        return new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json" } });
+      }
+      const piece = (text: string) =>
+        `data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text }] } }] })}\n\n`;
+      const chunks = [piece("from "), piece(model)];
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const next = chunks.shift();
+          if (next) controller.enqueue(new TextEncoder().encode(next));
+          else if (breaksOff === model) controller.error(new TypeError("terminated"));
+          else controller.close();
+        },
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
     });
     const service = new GeminiService({
       apiKey: "test",
@@ -161,6 +177,54 @@ describe("backup chat model", () => {
     const { asked, service } = setup({ main: status, backup: 200 });
     await expect(service.generate(input)).resolves.toBe("from backup");
     expect(asked).toEqual(["main", "backup"]);
+  });
+
+  it("skips an overloaded main model for a few minutes, then tries it again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { asked, service } = setup({ main: 503, backup: 200 });
+      await service.generate(input);
+      await service.generate(input);
+      expect(asked).toEqual(["main", "backup", "backup"]);
+      vi.setSystemTime(Date.now() + 6 * 60_000);
+      await service.generate(input);
+      expect(asked.slice(3)).toEqual(["main", "backup"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("passes the answer on in pieces", async () => {
+    const { service } = setup({ main: 503, backup: 200 });
+    const { seen, progress } = follow();
+    await expect(service.generate(input, progress)).resolves.toBe("from backup");
+    expect(seen).toEqual(["from ", "backup"]);
+  });
+
+  it("starts the answer over when it breaks off halfway", async () => {
+    const { asked, service } = setup({ main: 200, backup: 200 }, "main");
+    const { seen, progress } = follow();
+    await expect(service.generate(input, progress)).resolves.toBe("from backup");
+    expect(asked).toEqual(["main", "backup"]);
+    expect(seen).toEqual(["from ", "main", "RESTART", "from ", "backup"]);
+  });
+
+  it("gives up on a model that never replies", async () => {
+    vi.useFakeTimers();
+    try {
+      const { service } = setup({});
+      const asked: string[] = [];
+      vi.stubGlobal("fetch", (url: string | URL | Request, init?: RequestInit) => {
+        asked.push(String(url).includes("main") ? "main" : "backup");
+        return new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+      });
+      const result = expect(service.generate(input)).rejects.toMatchObject({ kind: "unavailable" });
+      await vi.advanceTimersByTimeAsync(80_000);
+      await result;
+      expect(asked).toEqual(["main", "backup", "backup", "backup"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not hide a wrong API key or model name", async () => {

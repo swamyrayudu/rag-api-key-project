@@ -13,8 +13,21 @@ export interface ChatTurn {
   content: string;
 }
 
+export interface GenerateInput {
+  system: string;
+  history: ChatTurn[];
+  prompt: string;
+}
+
+/** Follows an answer while it is being written. */
+export interface AnswerProgress {
+  text(piece: string): void;
+  /** The answer broke off and is written again: forget the text so far. */
+  restart(): void;
+}
+
 export interface AnswerGenerator {
-  generate(input: { system: string; history: ChatTurn[]; prompt: string }): Promise<string>;
+  generate(input: GenerateInput, progress?: AnswerProgress): Promise<string>;
 }
 
 type GeminiErrorKind = "rate_limit" | "daily_quota" | "unavailable" | "configuration" | "blocked";
@@ -58,11 +71,16 @@ interface GeminiOptions {
   maxOutputTokens: number;
 }
 
-/** A person is waiting for the answer, so an overloaded model is given up on quickly. */
-const ANSWER_TIMEOUT_MS = 25_000;
+/** A person is waiting, so a model that does not start answering is given up on quickly. */
+const FIRST_TEXT_TIMEOUT_MS = 12_000;
+/** How long to go straight to the backup model after the main one failed, so not every question waits for it. */
+const SKIP_MAIN_MODEL_MS = 5 * 60_000;
+/** The longest silence allowed in the middle of an answer. */
+const NEXT_TEXT_TIMEOUT_MS = 20_000;
 
 export class GeminiService implements Embedder, AnswerGenerator {
   private readonly ai: GoogleGenAI;
+  private skipMainModelUntil = 0;
 
   constructor(private readonly options: GeminiOptions) {
     this.ai = new GoogleGenAI({
@@ -100,49 +118,77 @@ export class GeminiService implements Embedder, AnswerGenerator {
     return vectors.map(normalize);
   }
 
-  /** Tries the main model once. If it is overloaded or out of quota, the backup model answers instead. */
-  async generate(input: { system: string; history: ChatTurn[]; prompt: string }) {
+  /**
+   * Tries the main model once. If it is overloaded or out of quota, the backup model answers instead.
+   * Google also breaks answers off halfway when it is busy. Then the answer starts over from the beginning.
+   */
+  async generate(input: GenerateInput, progress?: AnswerProgress) {
     const { chatModel, fallbackChatModel } = this.options;
-    if (chatModel === fallbackChatModel) return this.generateWith(chatModel, input, 2);
+    let started = false;
+    const attempt = (model: string, attempts?: number) =>
+      this.call(() => {
+        if (started) progress?.restart();
+        started = false;
+        return this.streamAnswer(model, input, (text) => {
+          started = true;
+          progress?.text(text);
+        });
+      }, attempts);
+    if (chatModel === fallbackChatModel || Date.now() < this.skipMainModelUntil) return attempt(fallbackChatModel);
     try {
-      return await this.generateWith(chatModel, input, 1);
+      return await attempt(chatModel, 1);
     } catch (err) {
       const canFallBack = err instanceof GeminiError && (err.isTemporary || err.kind === "daily_quota");
       if (!canFallBack) throw err;
-      return this.generateWith(fallbackChatModel, input, 2);
+      this.skipMainModelUntil = Date.now() + SKIP_MAIN_MODEL_MS;
+      return attempt(fallbackChatModel);
     }
   }
 
-  private async generateWith(
+  /** Passes on each piece of the answer as Gemini writes it, and returns the whole answer at the end. */
+  private async streamAnswer(
     model: string,
-    { system, history, prompt }: { system: string; history: ChatTurn[]; prompt: string },
-    attempts: number,
-  ) {
+    { system, history, prompt }: GenerateInput,
+    onText: (text: string) => void,
+  ): Promise<string> {
     const contents: Content[] = [...history, { role: "user" as const, content: prompt }].map((turn) => ({
       role: turn.role === "assistant" ? "model" : "user",
       parts: [{ text: turn.content }],
     }));
-    const response = await this.call(() =>
-      this.ai.models.generateContent({
+    const giveUp = new AbortController();
+    let timer = setTimeout(() => giveUp.abort(), FIRST_TEXT_TIMEOUT_MS);
+    let answer = "";
+    let blockReason: string | undefined;
+    let finishReason: FinishReason | undefined;
+    try {
+      const stream = await this.ai.models.generateContentStream({
         model,
         contents,
         config: {
           systemInstruction: system,
           maxOutputTokens: this.options.maxOutputTokens,
-          httpOptions: { timeout: ANSWER_TIMEOUT_MS },
+          abortSignal: giveUp.signal,
         },
-      }),
-      attempts,
-    );
-    const text = response.text?.trim();
-    if (!text) {
-      const reason = response.candidates?.[0]?.finishReason;
-      const temporary = !response.promptFeedback?.blockReason && (!reason || reason === FinishReason.STOP);
+      });
+      for await (const chunk of stream) {
+        clearTimeout(timer);
+        timer = setTimeout(() => giveUp.abort(), NEXT_TEXT_TIMEOUT_MS);
+        blockReason = chunk.promptFeedback?.blockReason ?? blockReason;
+        finishReason = chunk.candidates?.[0]?.finishReason ?? finishReason;
+        if (!chunk.text) continue;
+        answer += chunk.text;
+        onText(chunk.text);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!answer.trim()) {
+      const temporary = !blockReason && (!finishReason || finishReason === FinishReason.STOP);
       throw new GeminiError(temporary ? "unavailable" : "blocked", 0, {
-        cause: new Error(`Empty answer, finish reason: ${reason ?? response.promptFeedback?.blockReason}`),
+        cause: new Error(`Empty answer, finish reason: ${finishReason ?? blockReason}`),
       });
     }
-    return text;
+    return answer.trim();
   }
 
   private call<T>(request: () => Promise<T>, attempts = 3): Promise<T> {

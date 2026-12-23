@@ -1,5 +1,6 @@
 import type { ErrorRequestHandler, RequestHandler } from "express";
 import { AppError } from "../utils/errors.ts";
+import { isEventStream, sendEvent } from "../utils/event-stream.ts";
 import type { Logger } from "../utils/logger.ts";
 
 export const notFoundHandler: RequestHandler = (req) => {
@@ -9,12 +10,16 @@ export const notFoundHandler: RequestHandler = (req) => {
 /** The one place where errors become HTTP responses. Unknown errors never leak their details. */
 export function errorHandler(logger: Logger): ErrorRequestHandler {
   return (err: unknown, _req, res, next) => {
-    if (res.headersSent) return next(err);
     const appError = toAppError(err);
     if (appError.status >= 500) logger.error({ err }, "Request failed");
-    res.status(appError.status).json({
-      error: { code: appError.code, message: appError.message, details: appError.details },
-    });
+    const error = { code: appError.code, message: appError.message, details: appError.details };
+    if (res.headersSent) {
+      if (!isEventStream(res)) return next(err);
+      // The answer broke off halfway. The status is already sent, so the error travels as an event.
+      sendEvent(res, "error", error);
+      return res.end();
+    }
+    res.status(appError.status).json({ error });
   };
 }
 

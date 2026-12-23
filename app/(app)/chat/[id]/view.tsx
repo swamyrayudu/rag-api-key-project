@@ -7,9 +7,10 @@ import { Composer } from "@/components/chat/composer";
 import { Thread } from "@/components/chat/thread";
 import { EmptyState, ListSkeleton, LoadError, Page } from "@/components/page";
 import { buttonVariants } from "@/components/ui/button";
-import { api, ApiError } from "@/lib/api";
+import { ApiError, apiStream } from "@/lib/api";
 import { keys, useConversation, useKnowledgeBases } from "@/lib/queries";
 import type { ConversationDetail } from "@/lib/types";
+import { useTypedText } from "@/lib/use-typed-text";
 
 export function ChatView({ id }: { id: string }) {
   const client = useQueryClient();
@@ -17,9 +18,11 @@ export function ChatView({ id }: { id: string }) {
   const knowledgeBases = useKnowledgeBases();
   const [question, setQuestion] = useState("");
 
+  const { typed, receive } = useTypedText();
+
   const ask = useMutation({
     mutationFn: (text: string) =>
-      api<ConversationDetail>(`/conversations/${id}/messages`, { method: "POST", body: { question: text } }),
+      receive((progress) => apiStream<ConversationDetail>(`/conversations/${id}/messages`, { question: text }, progress)),
     onSuccess: (added) => {
       client.setQueryData<ConversationDetail>(
         keys.conversation(id),
@@ -55,6 +58,7 @@ export function ChatView({ id }: { id: string }) {
         <Thread
           messages={data.messages}
           pendingQuestion={ask.isPending || ask.isError ? ask.variables : undefined}
+          typedAnswer={typed}
           error={ask.error}
           onRetry={() => ask.mutate(ask.variables!)}
         />

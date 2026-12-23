@@ -2,6 +2,7 @@ import { HISTORY_MESSAGES } from "../config/constants.ts";
 import type { ConversationRepository } from "../repositories/conversation.repository.ts";
 import { notFound } from "../utils/errors.ts";
 import type { AnswerService } from "./answer.service.ts";
+import type { AnswerProgress } from "./gemini.service.ts";
 import type { KnowledgeBaseService } from "./knowledge-base.service.ts";
 
 const TITLE_LENGTH = 80;
@@ -22,10 +23,10 @@ export class ConversationService {
     return { conversation, messages: await this.repo.listMessages(id) };
   }
 
-  async start(userId: string, knowledgeBaseId: string, question: string) {
+  async start(userId: string, knowledgeBaseId: string, question: string, progress?: AnswerProgress) {
     await this.knowledgeBases.get(userId, knowledgeBaseId);
     const askedAt = new Date();
-    const answer = await this.answers.answer({ userId, knowledgeBaseId, question, history: [] });
+    const answer = await this.answers.answer({ userId, knowledgeBaseId, question, history: [] }, progress);
     const title = question.length > TITLE_LENGTH ? `${question.slice(0, TITLE_LENGTH - 1).trimEnd()}…` : question;
     return this.repo.createWithExchange(
       { userId, knowledgeBaseId, title },
@@ -33,16 +34,19 @@ export class ConversationService {
     );
   }
 
-  async ask(userId: string, id: string, question: string) {
+  async ask(userId: string, id: string, question: string, progress?: AnswerProgress) {
     const conversation = await this.findOwned(userId, id);
     const askedAt = new Date();
     const history = await this.repo.listRecentMessages(id, HISTORY_MESSAGES);
-    const answer = await this.answers.answer({
-      userId,
-      knowledgeBaseId: conversation.knowledgeBaseId,
-      question,
-      history: history.map(({ role, content }) => ({ role, content })),
-    });
+    const answer = await this.answers.answer(
+      {
+        userId,
+        knowledgeBaseId: conversation.knowledgeBaseId,
+        question,
+        history: history.map(({ role, content }) => ({ role, content })),
+      },
+      progress,
+    );
     const messages = await this.repo.addExchange(id, {
       question,
       askedAt,

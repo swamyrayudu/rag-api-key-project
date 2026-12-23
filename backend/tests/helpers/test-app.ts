@@ -9,7 +9,7 @@ import { buildApp, createProcessor } from "../../src/container.ts";
 import type { Database } from "../../src/db/client.ts";
 import * as schema from "../../src/db/schema.ts";
 import type { DocumentQueue } from "../../src/services/document-queue.service.ts";
-import { normalize, type AnswerGenerator, type Embedder } from "../../src/services/gemini.service.ts";
+import { normalize, type AnswerGenerator, type AnswerProgress, type Embedder, type GenerateInput } from "../../src/services/gemini.service.ts";
 import type { GoogleOAuth, GoogleProfile } from "../../src/services/google-oauth.service.ts";
 import type { FileStorage } from "../../src/services/storage.service.ts";
 import { createLogger } from "../../src/utils/logger.ts";
@@ -90,11 +90,15 @@ function embedWords(text: string) {
 }
 
 export class ScriptedGenerator implements AnswerGenerator {
-  calls: Parameters<AnswerGenerator["generate"]>[0][] = [];
+  calls: GenerateInput[] = [];
   reply: string | Error = "The answer is here [1].";
-  async generate(input: Parameters<AnswerGenerator["generate"]>[0]) {
+  /** Thrown after the whole reply was streamed, as if the connection broke at the end. */
+  breaksOff: Error | null = null;
+  async generate(input: GenerateInput, progress?: AnswerProgress) {
     this.calls.push(input);
     if (this.reply instanceof Error) throw this.reply;
+    for (const word of this.reply.match(/\S+\s*/g) ?? []) progress?.text(word);
+    if (this.breaksOff) throw this.breaksOff;
     return this.reply;
   }
 }

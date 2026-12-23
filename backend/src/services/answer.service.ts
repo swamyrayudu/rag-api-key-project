@@ -1,6 +1,6 @@
 import type { MessageSource } from "../db/schema.ts";
 import type { ChunkMatch } from "../repositories/chunk.repository.ts";
-import type { AnswerGenerator, ChatTurn } from "./gemini.service.ts";
+import type { AnswerGenerator, AnswerProgress, ChatTurn } from "./gemini.service.ts";
 import type { RetrievalService } from "./retrieval.service.ts";
 
 export const NO_ANSWER =
@@ -31,12 +31,10 @@ export class AnswerService {
     private readonly generator: AnswerGenerator,
   ) {}
 
-  async answer(input: {
-    userId: string;
-    knowledgeBaseId: string;
-    question: string;
-    history: ChatTurn[];
-  }): Promise<Answer> {
+  async answer(
+    input: { userId: string; knowledgeBaseId: string; question: string; history: ChatTurn[] },
+    progress?: AnswerProgress,
+  ): Promise<Answer> {
     const passages = await this.retrieval.findRelevant({
       userId: input.userId,
       knowledgeBaseId: input.knowledgeBaseId,
@@ -44,13 +42,15 @@ export class AnswerService {
       previousQuestion: input.history.findLast((turn) => turn.role === "user")?.content,
     });
     // Without evidence there is nothing to ground an answer in, so do not spend quota on one.
-    if (passages.length === 0) return { content: NO_ANSWER, sources: [] };
+    if (passages.length === 0) {
+      progress?.text(NO_ANSWER);
+      return { content: NO_ANSWER, sources: [] };
+    }
 
-    const content = await this.generator.generate({
-      system: SYSTEM_PROMPT,
-      history: input.history,
-      prompt: buildPrompt(input.question, passages),
-    });
+    const content = await this.generator.generate(
+      { system: SYSTEM_PROMPT, history: input.history, prompt: buildPrompt(input.question, passages) },
+      progress,
+    );
     if (content.includes(NO_ANSWER)) return { content: NO_ANSWER, sources: [] };
     return { content, sources: citedSources(content, passages) };
   }

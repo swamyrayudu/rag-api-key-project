@@ -22,6 +22,7 @@ afterAll(() => t.close());
 beforeEach(() => {
   t.generator.calls = [];
   t.generator.reply = "It lasts 24 months [1].";
+  t.generator.breaksOff = null;
 });
 
 const start = (agent: Agent, question: string, knowledgeBaseId = kb) =>
@@ -83,6 +84,54 @@ describe("asking questions", () => {
     await alice.patch(path).send({ title: "Battery" }).expect(200);
     await alice.delete(path).expect(204);
     await alice.get(path).expect(404);
+  });
+});
+
+describe("showing the answer while it is written", () => {
+  const stream = (question: string) => start(alice, question).set("Accept", "text/event-stream");
+  const events = (body: string) =>
+    body
+      .trim()
+      .split("\n\n")
+      .map((block) => {
+        const [event, data] = block.split("\n") as [string, string];
+        return { event: event.slice("event: ".length), data: JSON.parse(data.slice("data: ".length)) };
+      });
+  const count = async () => (await alice.get("/api/v1/conversations")).body.conversations.length;
+
+  it("sends the text in pieces, then the saved conversation", async () => {
+    const res = await stream("How long is the laptop warranty?").expect(200);
+    expect(res.headers["content-type"]).toContain("text/event-stream");
+    expect(res.headers["cache-control"]).toContain("no-transform");
+    const all = events(res.text);
+    const pieces = all.filter((e) => e.event === "text").map((e) => e.data);
+    expect(pieces.length).toBeGreaterThan(1);
+    expect(pieces.join("")).toBe("It lasts 24 months [1].");
+    const done = all.at(-1)!;
+    expect(done.event).toBe("done");
+    expect(done.data.messages[1].sources).toHaveLength(1);
+    await alice.get(`/api/v1/conversations/${done.data.conversation.id}`).expect(200);
+  });
+
+  it("also streams the reply when nothing relevant is found", async () => {
+    const all = events((await stream("Who painted Mona Lisa?").expect(200)).text);
+    expect(all.map((e) => e.event)).toEqual(["text", "done"]);
+    expect(all[0]!.data).toBe(NO_ANSWER);
+  });
+
+  it("uses a normal error when nothing was sent yet", async () => {
+    t.generator.reply = new GeminiError("daily_quota");
+    const { body } = await stream("How long is the laptop warranty?").expect(429);
+    expect(body.error.code).toBe("AI_DAILY_QUOTA");
+  });
+
+  it("reports an answer that breaks off, and saves nothing", async () => {
+    const before = await count();
+    t.generator.breaksOff = new GeminiError("unavailable");
+    const all = events((await stream("How long is the laptop warranty?")).text);
+    expect(all.at(-1)).toMatchObject({ event: "error", data: { code: "AI_UNAVAILABLE" } });
+    expect(all.some((e) => e.event === "done")).toBe(false);
+    expect(await count()).toBe(before);
   });
 });
 

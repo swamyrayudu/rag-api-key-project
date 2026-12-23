@@ -135,3 +135,18 @@
     @apply font-sans;
   }
 }
+
+/* The cursor at the end of an answer that is being typed. In a list it belongs after the last item. */
+@layer components {
+  [data-typing] > :last-child:not(ul, ol, pre)::after,
+  [data-typing] > :is(ul, ol):last-child > li:last-child::after {
+    content: "";
+    display: inline-block;
+    width: 2px;
+    height: 1.1em;
+    margin-left: 2px;
+    vertical-align: text-bottom;
+    background: currentColor;
+    @apply motion-safe:animate-pulse;
+  }
+}
