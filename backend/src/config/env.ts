@@ -3,6 +3,22 @@ import { z } from "zod";
 const int = (fallback: number, min: number, max: number) =>
   z.coerce.number().int().min(min).max(max).default(fallback);
 
+/**
+ * Supabase's "Direct connection" address only works over IPv6, which Vercel does not have.
+ * This turns it into the same database's "Transaction pooler" address, which works everywhere.
+ * Any other address is left as it is.
+ */
+export function reachableDatabaseUrl(databaseUrl: string, poolerHost: string): string {
+  if (!URL.canParse(databaseUrl)) return databaseUrl;
+  const url = new URL(databaseUrl);
+  const project = /^db\.([a-z0-9]+)\.supabase\.co$/.exec(url.hostname)?.[1];
+  if (!project) return databaseUrl;
+  url.username = `postgres.${project}`;
+  url.hostname = poolerHost;
+  url.port = "6543";
+  return url.href;
+}
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -27,6 +43,8 @@ const envSchema = z
     SUPABASE_ANON_KEY: z.string().optional(),
     SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
     DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, "must start with postgresql://"),
+    /** Only used when DATABASE_URL is the direct address. Shown in Supabase > Connect > Transaction pooler. */
+    SUPABASE_POOLER_HOST: z.string().min(1).default("aws-1-ap-southeast-1.pooler.supabase.com"),
     REDIS_URL: z.string().regex(/^rediss?:\/\//, "must be only the address, starting with redis:// or rediss:// (without redis-cli)"),
 
     GOOGLE_CLIENT_ID: z.string().min(1),
@@ -56,7 +74,8 @@ const envSchema = z
   .refine((e) => e.CHUNK_OVERLAP < e.CHUNK_SIZE / 2, {
     path: ["CHUNK_OVERLAP"],
     message: "must be less than half of CHUNK_SIZE",
-  });
+  })
+  .transform((e) => ({ ...e, DATABASE_URL: reachableDatabaseUrl(e.DATABASE_URL, e.SUPABASE_POOLER_HOST) }));
 
 export type Env = z.infer<typeof envSchema>;
 

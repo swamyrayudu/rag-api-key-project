@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseEnv } from "../../src/config/env.ts";
+import { parseEnv, reachableDatabaseUrl } from "../../src/config/env.ts";
 import { safeNextPath } from "../../src/services/auth.service.ts";
 import { TokenService } from "../../src/services/token.service.ts";
 
@@ -27,4 +27,24 @@ describe("tokens", () => {
 it("names missing settings without printing any values", () => {
   expect(() => parseEnv({ JWT_SECRET: "short-secret", GEMINI_API_KEY: "" })).toThrow(/JWT_SECRET: must be at least 32/);
   expect(() => parseEnv({ JWT_SECRET: "short-secret" })).not.toThrow(/short-secret/);
+});
+
+describe("database address", () => {
+  const host = "region.pooler.supabase.com";
+
+  it("switches the direct Supabase address to the pooler and keeps the password", () => {
+    expect(reachableDatabaseUrl("postgresql://postgres:p%40ss@db.abc123.supabase.co:5432/postgres", host)).toBe(
+      "postgresql://postgres.abc123:p%40ss@region.pooler.supabase.com:6543/postgres",
+    );
+  });
+
+  it("leaves every other address alone", () => {
+    for (const url of [
+      "postgresql://postgres.abc:pw@other.pooler.supabase.com:6543/postgres",
+      "postgres://user:pw@localhost:5432/app",
+      "postgres://user:pw@db.abc.supabase.co.evil.com:5432/app",
+    ]) {
+      expect(reachableDatabaseUrl(url, host)).toBe(url);
+    }
+  });
 });
