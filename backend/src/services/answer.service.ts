@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import type { MessageSource } from "../db/schema.ts";
 import type { ChunkMatch } from "../repositories/chunk.repository.ts";
+import type { DocumentRepository } from "../repositories/document.repository.ts";
+import type { AnswerCache } from "./answer-cache.service.ts";
 import type { AnswerGenerator, AnswerProgress, ChatTurn } from "./gemini.service.ts";
 import type { RetrievalService } from "./retrieval.service.ts";
 
@@ -24,17 +27,37 @@ export interface Answer {
   sources: MessageSource[];
 }
 
+interface AnswerInput {
+  userId: string;
+  knowledgeBaseId: string;
+  question: string;
+  history: ChatTurn[];
+}
+
 /** The complete "question -> grounded answer" workflow. */
 export class AnswerService {
   constructor(
     private readonly retrieval: RetrievalService,
     private readonly generator: AnswerGenerator,
+    private readonly documents: DocumentRepository,
+    private readonly cache: AnswerCache,
   ) {}
 
-  async answer(
-    input: { userId: string; knowledgeBaseId: string; question: string; history: ChatTurn[] },
-    progress?: AnswerProgress,
-  ): Promise<Answer> {
+  /** The same question about the same documents gets the saved answer. Anything else is worked out. */
+  async answer(input: AnswerInput, progress?: AnswerProgress): Promise<Answer> {
+    const key = answerKey(input, await this.documents.listSearchableIds(input.userId, input.knowledgeBaseId));
+    const saved = await this.cache.get(key);
+    if (saved) {
+      progress?.text(saved.content);
+      return saved;
+    }
+    const answer = await this.workOut(input, progress);
+    // "Not found" is not saved, so asking again is a real second try.
+    if (answer.content !== NO_ANSWER) await this.cache.set(key, answer);
+    return answer;
+  }
+
+  private async workOut(input: AnswerInput, progress?: AnswerProgress): Promise<Answer> {
     const passages = await this.retrieval.findRelevant({
       userId: input.userId,
       knowledgeBaseId: input.knowledgeBaseId,
@@ -54,6 +77,17 @@ export class AnswerService {
     if (content.includes(NO_ANSWER)) return { content: NO_ANSWER, sources: [] };
     return { content, sources: citedSources(content, passages) };
   }
+}
+
+/**
+ * Identifies everything an answer depends on. Adding or deleting a document changes the key, so an old
+ * answer is never shown for new documents. The user is part of it, so nobody gets another person's answer.
+ */
+function answerKey({ userId, knowledgeBaseId, question, history }: AnswerInput, documentIds: string[]): string {
+  const sameQuestion = question.trim().replace(/\s+/g, " ").toLowerCase();
+  return createHash("sha256")
+    .update(JSON.stringify([SYSTEM_PROMPT, userId, knowledgeBaseId, documentIds, history, sameQuestion]))
+    .digest("hex");
 }
 
 export function buildPrompt(question: string, passages: ChunkMatch[]): string {

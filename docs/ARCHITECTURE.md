@@ -91,6 +91,12 @@ Google only normalises the 3072 size, so we normalise the 768 vectors ourselves.
 
 **When a question is asked**
 
+The PDF is never read here. Everything comes from what was stored in Supabase after the upload.
+
+Before these steps, the app looks in Redis for a saved answer to the same question about the same documents.
+If there is one, it is shown at once, with no search and no Gemini request. Adding or deleting a document
+makes older answers unusable, "not found" is never saved, and every saved answer expires after 24 hours.
+
 1. Embed the question. For a follow-up ("and what about its price?") the previous question is added as a
    second search, in the same API call.
 2. pgvector finds the closest chunks, only inside this user's selected knowledge base, and drops

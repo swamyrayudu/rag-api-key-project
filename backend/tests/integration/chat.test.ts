@@ -1,4 +1,6 @@
+import type { Redis } from "ioredis";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { RedisAnswerCache } from "../../src/services/answer-cache.service.ts";
 import { NO_ANSWER } from "../../src/services/answer.service.ts";
 import { GeminiError } from "../../src/services/gemini.service.ts";
 import { makePdf } from "../helpers/pdf.ts";
@@ -21,6 +23,7 @@ beforeAll(async () => {
 afterAll(() => t.close());
 beforeEach(() => {
   t.generator.calls = [];
+  t.answerCache.saved.clear();
   t.generator.reply = "It lasts 24 months [1].";
   t.generator.breaksOff = null;
 });
@@ -84,6 +87,66 @@ describe("asking questions", () => {
     await alice.patch(path).send({ title: "Battery" }).expect(200);
     await alice.delete(path).expect(204);
     await alice.get(path).expect(404);
+  });
+});
+
+describe("saved answers", () => {
+  const question = "How long is the laptop warranty?";
+
+  it("answers a repeated question without asking Gemini again", async () => {
+    const first = (await start(alice, question)).body;
+    const again = (await start(alice, "  how long is the  LAPTOP warranty?")).body;
+    expect(t.generator.calls).toHaveLength(1);
+    expect(again.messages[1]).toMatchObject({
+      content: first.messages[1].content,
+      sources: first.messages[1].sources,
+    });
+    expect(again.conversation.id).not.toBe(first.conversation.id);
+  });
+
+  it("works the answer out again after a document is added or deleted", async () => {
+    const own = await t.createKb(alice, "Changing");
+    const add = async (text: string) => {
+      const { id } = (await t.upload(alice, own, await makePdf([text]))).body.document;
+      await t.processor.process(id);
+      return id as string;
+    };
+    await add("The laptop warranty lasts 24 months.");
+    await start(alice, question, own).expect(201);
+    const second = await add("The laptop warranty lasts 36 months from today.");
+    await start(alice, question, own).expect(201);
+    expect(t.generator.calls).toHaveLength(2);
+    expect(t.generator.calls[1]!.prompt).toContain("36 months");
+
+    await alice.delete(`/api/v1/documents/${second}`).expect(204);
+    t.answerCache.saved.delete([...t.answerCache.saved.keys()][0]!); // the answer from before the second document
+    await start(alice, question, own).expect(201);
+    expect(t.generator.calls).toHaveLength(3);
+    expect(t.generator.calls[2]!.prompt).not.toContain("36 months");
+  });
+
+  it("does not mix up knowledge bases or conversations", async () => {
+    const { conversation } = (await start(alice, question)).body;
+    await alice.post(`/api/v1/conversations/${conversation.id}/messages`).send({ question }).expect(201);
+    expect(t.generator.calls).toHaveLength(2); // the history is different
+    const empty = await t.createKb(alice, "Empty");
+    expect((await start(alice, question, empty)).body.messages[1].content).toBe(NO_ANSWER);
+  });
+
+  it("does not save a failed or missing answer", async () => {
+    await start(alice, "Who painted Mona Lisa?").expect(201);
+    t.generator.reply = NO_ANSWER;
+    await start(alice, question).expect(201);
+    t.generator.reply = new GeminiError("unavailable");
+    await start(alice, question).expect(503);
+    expect(t.answerCache.saved.size).toBe(0);
+  });
+
+  it("still answers when Redis is down", async () => {
+    const redis = { get: () => Promise.reject(new Error("down")), set: () => Promise.reject(new Error("down")) };
+    const cache = new RedisAnswerCache(redis as unknown as Redis, t.logger);
+    await expect(cache.get("key")).resolves.toBeNull();
+    await expect(cache.set("key", { content: "x", sources: [] })).resolves.toBeUndefined();
   });
 });
 

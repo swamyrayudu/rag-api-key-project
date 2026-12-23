@@ -17,6 +17,7 @@ import { DocumentRepository } from "./repositories/document.repository.ts";
 import { KnowledgeBaseRepository } from "./repositories/knowledge-base.repository.ts";
 import { UserRepository } from "./repositories/user.repository.ts";
 import { AccountService } from "./services/account.service.ts";
+import { RedisAnswerCache, type AnswerCache } from "./services/answer-cache.service.ts";
 import { AnswerService } from "./services/answer.service.ts";
 import { AuthService } from "./services/auth.service.ts";
 import { ConversationService } from "./services/conversation.service.ts";
@@ -38,6 +39,7 @@ export interface Infrastructure {
   storage: FileStorage;
   embedder: Embedder;
   generator: AnswerGenerator;
+  answerCache: AnswerCache;
   google: GoogleOAuth;
   queue: DocumentQueue;
   limits: RateLimiters;
@@ -84,7 +86,7 @@ export function buildApp(env: Env, infra: Infrastructure) {
   const conversations = new ConversationService(
     new ConversationRepository(db),
     knowledgeBases,
-    new AnswerService(retrieval, infra.generator),
+    new AnswerService(retrieval, infra.generator, documents, infra.answerCache),
   );
 
   return createApp({
@@ -162,6 +164,7 @@ export function createProductionContainer(env: Env) {
     storage,
     embedder: gemini,
     generator: gemini,
+    answerCache: new RedisAnswerCache(redis, logger),
     google: new GoogleOAuthService(
       env.GOOGLE_CLIENT_ID,
       env.GOOGLE_CLIENT_SECRET,

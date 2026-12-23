@@ -22,6 +22,22 @@ export class DocumentRepository {
     return (await this.db.select().from(documents).where(this.owned(userId, id)))[0];
   }
 
+  /** The documents that questions about this knowledge base are answered from. */
+  async listSearchableIds(userId: string, knowledgeBaseId: string): Promise<string[]> {
+    const rows = await this.db
+      .select({ id: documents.id })
+      .from(documents)
+      .where(
+        and(
+          eq(documents.userId, userId),
+          eq(documents.knowledgeBaseId, knowledgeBaseId),
+          eq(documents.status, "completed"),
+        ),
+      )
+      .orderBy(asc(documents.id));
+    return rows.map((r) => r.id);
+  }
+
   /** Not limited to one user: only for the background worker. */
   async findForProcessing(id: string): Promise<DocumentRow | undefined> {
     return (await this.db.select().from(documents).where(eq(documents.id, id)))[0];

@@ -9,6 +9,8 @@ import { buildApp, createProcessor } from "../../src/container.ts";
 import type { Database } from "../../src/db/client.ts";
 import * as schema from "../../src/db/schema.ts";
 import type { DocumentQueue } from "../../src/services/document-queue.service.ts";
+import type { AnswerCache } from "../../src/services/answer-cache.service.ts";
+import type { Answer } from "../../src/services/answer.service.ts";
 import { normalize, type AnswerGenerator, type AnswerProgress, type Embedder, type GenerateInput } from "../../src/services/gemini.service.ts";
 import type { GoogleOAuth, GoogleProfile } from "../../src/services/google-oauth.service.ts";
 import type { FileStorage } from "../../src/services/storage.service.ts";
@@ -103,6 +105,16 @@ export class ScriptedGenerator implements AnswerGenerator {
   }
 }
 
+export class MemoryAnswerCache implements AnswerCache {
+  readonly saved = new Map<string, Answer>();
+  async get(key: string) {
+    return this.saved.get(key) ?? null;
+  }
+  async set(key: string, answer: Answer) {
+    this.saved.set(key, answer);
+  }
+}
+
 export class FakeGoogle implements GoogleOAuth {
   profile: GoogleProfile = { googleId: "g-1", email: "a@example.com", name: "A" };
   lastExchange?: Parameters<GoogleOAuth["exchangeCode"]>[0];
@@ -137,6 +149,7 @@ export async function createTestApp() {
     storage: new MemoryStorage(),
     embedder: new WordEmbedder(),
     generator: new ScriptedGenerator(),
+    answerCache: new MemoryAnswerCache(),
     google: new FakeGoogle(),
     queue: new RecordingQueue(),
     limits: { auth: noLimit, ai: noLimit },
