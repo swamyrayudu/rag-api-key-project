@@ -22,6 +22,12 @@ export function authenticate(auth: AuthService): RequestHandler {
   };
 }
 
+/** Goes after authenticate(). The role is read from the database on every request, never from the token. */
+export const requireAdmin: RequestHandler = (req, _res, next) => {
+  if (currentUser(req).role !== "admin") throw new AppError(403, "FORBIDDEN", "Only administrators can do this.");
+  next();
+};
+
 /** Second layer against CSRF, on top of SameSite=Lax: cookies only count for our own pages. */
 function assertSameOrigin(req: Request) {
   const origin = req.get("origin");

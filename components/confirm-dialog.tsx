@@ -15,12 +15,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/api";
 
-/** Asks before something is deleted for good. Stays open if the deletion fails. */
-export function ConfirmDialog({ trigger, title, children, confirmLabel, onConfirm }: {
+/** Asks before something that cannot be undone. Stays open if it fails. */
+export function ConfirmDialog({ trigger, title, children, confirmLabel, busyLabel = "Deleting…", onConfirm }: {
   trigger: ReactElement;
   title: string;
   children: ReactNode;
   confirmLabel: string;
+  busyLabel?: string;
   onConfirm: () => Promise<unknown>;
 }) {
   const [open, setOpen] = useState(false);
@@ -49,7 +50,7 @@ export function ConfirmDialog({ trigger, title, children, confirmLabel, onConfir
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <Button variant="destructive" disabled={busy} onClick={confirm}>
-            {busy ? "Deleting…" : confirmLabel}
+            {busy ? busyLabel : confirmLabel}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

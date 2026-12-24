@@ -28,7 +28,7 @@ Express, so pages and API share one domain. That means no CORS setup and a simpl
 | No always-on processes | The BullMQ worker runs in **bursts**: it starts after an upload, works until the queue is empty or its time budget is used up, then closes cleanly. |
 | Functions stop after 300 s (Hobby) | Embeddings are saved batch by batch. A large PDF that runs out of time continues where it stopped, in the next burst. |
 | Cron runs once per day on Hobby | Cron is only a safety net. While a document is pending, opening or polling the document list also wakes the worker. |
-| No IPv6 | Use Supabase's transaction pooler (port 6543), with prepared statements turned off. |
+| No IPv6 | Use Supabase's transaction pooler (port 6543), with prepared statements turned off. Each connection waits for an answer before it sends the next query (`db/client.ts`), because the pooler can lose one otherwise and the page would load forever. |
 
 If you later want a permanent worker (Railway, Fly.io, a VM), set `WORKER_MODE=external` and run
 `npm run worker` there. It is the same worker code and shuts down gracefully on SIGTERM.
@@ -59,6 +59,10 @@ backend/tests/          Vitest
 ```
 users 1-* knowledge_bases 1-* documents 1-* document_chunks (embedding vector(768))
       1-* conversations (belongs to one knowledge base) 1-* messages
+      1-* api_keys 1-1 api_key_secrets
+      1-* api_usage, request_logs (keep their rows when the key is deleted)
+      1-* subscriptions 1-* payments (payments stay when the account is deleted)
+plans 1-* razorpay_plans 1-* subscriptions          webhook_events, gemini_usage (belong to nobody)
 ```
 
 * Deleting a parent deletes its children (`ON DELETE CASCADE`).
@@ -109,6 +113,42 @@ makes older answers unusable, "not found" is never saved, and every saved answer
 6. Match the citations back to file names and page numbers and save the conversation. If Google breaks
    an answer off halfway, the text is cleared and written again. An unfinished answer is never saved.
 
+**When another program asks (API gateway)**
+
+`POST /api/v1/rag/query` with `Authorization: Bearer askdoc_live_...` and `{ "question", "knowledgeBaseId" }` returns
+`{ success, requestId, answer, sources }`. It runs the same `AnswerService` as the website, without a conversation.
+
+* It has its own router (`routes/gateway.ts`), mounted before the website's API: own sign-in, body parser and errors.
+* A row in `api_usage` is written **before** the work starts, so no answer is given without a record. Rejected requests
+  are only in `request_logs`. Neither table contains questions or answers.
+* The log is saved before the response is sent, because Vercel may pause a function as soon as it has answered.
+* Problems with our Gemini key or quota become a neutral 503. A 429 would look like the customer's own limit.
+
+**Request limits.** Redis decides, Postgres remembers.
+
+* One Lua script checks minute, week and month, for the account and for the key, and only then counts. Redis runs one
+  script at a time, so parallel requests cannot slip through together.
+* The minute is a rolling 60 seconds. Week (from Monday) and month follow the UTC calendar: their counters have the
+  period in their name, so a reset is simply a new name.
+* A missing counter is rebuilt from `api_usage`. That is also why deleting a key keeps its usage rows.
+* If Redis is down the API answers 503. Letting requests through would mean unlimited use of a paid resource.
+* If our side fails (500 and above), week and month are given back, but not the minute. That slows down retry storms.
+* A repeat with the same `Idempotency-Key` within 24 hours gets the saved answer and does not count in week and month.
+  What is not counted never reaches Gemini, otherwise one key would be a way around the limits. The key is kept in Redis
+  with a hash of the request, so it cannot be reused for another question.
+
+**Payments.** What a customer may use is calculated from the subscription and the clock. There is no "is Pro" switch.
+
+* The browser and the webhooks are only a reason to look. Our server always asks Razorpay for the current state, so
+  repeated, late and out-of-order messages are harmless, and nobody gets Pro because a browser says so.
+* Razorpay moves a subscription's dates forward **before** a renewal is paid. The paid period therefore grows only
+  when the number of paid cycles grows.
+* Each webhook is stored under its unique event id. If handling it fails, we answer 500 and Razorpay sends it again.
+  A daily job compares all open subscriptions, in case messages were lost.
+* Payment and subscription are saved in one transaction, with the subscription row locked.
+* Razorpay plans cannot be edited, so a new price creates a new one. Existing customers keep their price.
+* Deleting an account cancels its subscription first. If Razorpay cannot be reached, the account is not deleted.
+
 ## 6. Security
 
 * Sign-in: Google only (OpenID Connect, authorization code flow with PKCE, `state` and `nonce`). We never see or
@@ -119,6 +159,16 @@ makes older answers unusable, "not found" is never saved, and every saved answer
 * Uploads: the server picks the storage path. The bucket enforces size and type, and the server checks
   the file really starts with `%PDF-`.
 * Text inside a PDF is treated as data. The prompt tells Gemini to ignore instructions found in documents.
+* API keys (`askdoc_live_...`) are 256 random bits. Every use is checked against the database with
+  a SHA-256 hash, so revoking a key works at once. The full key is also saved,
+  encrypted (AES-256-GCM), so that its owner can copy it. It has its own table, `api_key_secrets`, which only that one
+  route reads. The secret is in the server settings (`API_KEY_ENCRYPTION_SECRET`, or `JWT_SECRET`), not in the database.
+* An API key cannot be used as a login, and a login token cannot be used as an API key. Managing keys needs a login.
+* Failed database queries are logged without their values, which could be questions, email addresses or key hashes.
+* Administrators are checked in the API on every request. The role can only be given with `npm run admin:grant`.
+* A suspended account loses the website and all its API keys with the next request. Its subscription is not cancelled.
+* Webhooks need Razorpay's signature over the exact bytes received. Card details never reach us.
+* Test and live payments are kept apart: a test subscription gives nobody Pro in live mode.
 * All keys stay on the server.
 
 ## 7. Free-tier quotas

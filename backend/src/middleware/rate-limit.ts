@@ -7,6 +7,10 @@ import { AppError } from "../utils/errors.ts";
 export interface RateLimiters {
   auth: RequestHandler;
   ai: RequestHandler;
+  /** Per address, for the API that is used with keys. Quotas do the fine work, this only stops floods. */
+  gateway: RequestHandler;
+  /** Everything that makes us call Razorpay. */
+  billing: RequestHandler;
 }
 
 /**
@@ -35,5 +39,7 @@ export function createRateLimiters(redis: Redis | null): RateLimiters {
   return {
     auth: make("auth", 15 * 60_000, 20, byIp),
     ai: make("ai", 60_000, 10, (req) => req.user?.id ?? byIp(req)),
+    gateway: make("gateway", 60_000, 300, byIp),
+    billing: make("billing", 60_000, 20, (req) => req.user?.id ?? byIp(req)),
   };
 }

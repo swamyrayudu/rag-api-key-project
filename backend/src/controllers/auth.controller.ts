@@ -43,7 +43,8 @@ export class AuthController {
       res.redirect(next);
     } catch (err) {
       if (!(err instanceof AppError)) this.logger.error({ err }, "Google sign-in failed");
-      const reason = req.query.error === "access_denied" ? "cancelled" : "failed";
+      const suspended = err instanceof AppError && err.code === "ACCOUNT_SUSPENDED";
+      const reason = suspended ? "suspended" : req.query.error === "access_denied" ? "cancelled" : "failed";
       res.redirect(`/login?error=${reason}`);
     }
   };

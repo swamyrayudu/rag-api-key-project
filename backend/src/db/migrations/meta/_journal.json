@@ -15,6 +15,41 @@
       "when": 1798002979815,
       "tag": "0001_init",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798085313723,
+      "tag": "0002_api_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798085736620,
+      "tag": "0003_api_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798086889822,
+      "tag": "0004_platform",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798090823770,
+      "tag": "0005_api_key_secrets",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798092735239,
+      "tag": "0006_plan_values",
+      "breakpoints": true
     }
   ]
 }

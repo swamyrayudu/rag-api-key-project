@@ -55,6 +55,14 @@ const envSchema = z
     JWT_SECRET: z.string().min(32, "must be at least 32 characters"),
     JWT_EXPIRES_IN_SECONDS: int(60 * 60 * 24 * 7, 300, 60 * 60 * 24 * 30),
     CRON_SECRET: z.string().min(16).optional(),
+    /** Encrypts the saved API keys. Without it JWT_SECRET is used. */
+    API_KEY_ENCRYPTION_SECRET: z.string().min(32, "must be at least 32 characters").optional(),
+
+    // Optional, and not checked here: a mistake in the payment settings must not take the whole site down.
+    // See config/razorpay.ts.
+    RAZORPAY_KEY_ID: z.string().trim().optional(),
+    RAZORPAY_KEY_SECRET: z.string().trim().optional(),
+    RAZORPAY_WEBHOOK_SECRET: z.string().trim().optional(),
 
     MAX_PDF_SIZE_MB: int(20, 1, 50),
     // Characters, not tokens. The upper limit keeps every chunk below the embedding model's

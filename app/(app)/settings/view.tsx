@@ -69,7 +69,7 @@ export function SettingsView() {
         <Section title="Sessions" description="Use this if you forgot to sign out on another computer.">
           <Button variant="outline" onClick={signOutEverywhere}>Sign out everywhere</Button>
         </Section>
-        <Section title="Delete account" description="Removes your knowledge bases, PDFs and conversations for good.">
+        <Section title="Delete account" description="Removes your knowledge bases, PDFs, conversations and API keys for good. A subscription is cancelled at once.">
           <ConfirmDialog
             trigger={<Button variant="destructive">Delete account</Button>}
             title="Delete your account?"

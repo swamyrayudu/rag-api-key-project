@@ -1,4 +1,6 @@
+import { DrizzleQueryError } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { createLogger } from "../../src/utils/logger.ts";
 import { parseEnv, reachableDatabaseUrl } from "../../src/config/env.ts";
 import { safeNextPath } from "../../src/services/auth.service.ts";
 import { TokenService } from "../../src/services/token.service.ts";
@@ -47,4 +49,14 @@ describe("database address", () => {
       expect(reachableDatabaseUrl(url, host)).toBe(url);
     }
   });
+});
+
+it("the log never contains the values of a failed query, however deep the error is wrapped", () => {
+  const lines: string[] = [];
+  const logger = createLogger("info", { write: (line: string) => void lines.push(line) });
+  const query = new DrizzleQueryError("select 1 where key = $1", ["secret-value"], new Error("no connection"));
+  logger.error({ err: new Error("outer", { cause: new Error("middle", { cause: query }) }) }, "failed");
+  expect(lines[0]).toContain("no connection");
+  expect(lines[0]).toContain("outer");
+  expect(lines[0]).not.toContain("secret-value");
 });

@@ -1,12 +1,18 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import type {
+  ApiKey,
+  Billing,
   ConversationDetail,
   ConversationSummary,
   KnowledgeBase,
   PdfDocument,
+  Plan,
+  RequestLog,
+  UsageAnalytics,
+  UsageOverview,
   User,
 } from "./types";
 
@@ -16,6 +22,12 @@ export const keys = {
   documents: ["documents"],
   conversations: ["conversations"],
   conversation: (id: string) => ["conversations", id],
+  apiKeys: ["api-keys"],
+  usage: ["usage"],
+  requestLogs: ["request-logs"],
+  billing: ["billing"],
+  plans: ["plans"],
+  admin: ["admin"],
 };
 
 const POLL_MS = 4000;
@@ -53,6 +65,47 @@ export const useConversation = (id: string) =>
     queryKey: keys.conversation(id),
     queryFn: () => api<ConversationDetail>(`/conversations/${id}`),
   });
+
+export const useApiKeys = () =>
+  useQuery({ queryKey: keys.apiKeys, queryFn: async () => (await api<{ apiKeys: ApiKey[] }>("/api-keys")).apiKeys });
+
+export const useUsage = () => useQuery({ queryKey: keys.usage, queryFn: () => api<UsageOverview>("/usage") });
+
+export const useAnalytics = (days: number) =>
+  useQuery({
+    queryKey: [...keys.usage, "analytics", days],
+    queryFn: () => api<UsageAnalytics>(`/usage/analytics?days=${days}`),
+    placeholderData: keepPreviousData, // the charts stay while another period loads
+  });
+
+export interface LogFilter {
+  status?: string;
+  apiKeyId?: string;
+}
+
+export const useRequestLogs = (filter: LogFilter) =>
+  useInfiniteQuery({
+    queryKey: [...keys.requestLogs, filter],
+    queryFn: ({ pageParam }) =>
+      api<{ logs: RequestLog[]; nextCursor: string | null; historyDays: number }>(
+        `/request-logs${toQuery({ ...filter, after: pageParam })}`,
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
+
+export const useBilling = () => useQuery({ queryKey: keys.billing, queryFn: () => api<Billing>("/billing") });
+
+/** Public: also works for visitors who are not signed in. */
+export const usePlans = () =>
+  useQuery({ queryKey: keys.plans, queryFn: async () => (await api<{ plans: Plan[] }>("/plans")).plans });
+
+/** Leaves out empty values. */
+export function toQuery(params: Record<string, string | number | undefined>) {
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== "");
+  return entries.length ? `?${new URLSearchParams(entries.map(([k, v]) => [k, String(v)]))}` : "";
+}
 
 /** A mutation that refreshes the given lists when it succeeds. */
 export function useApiMutation<Input, Output = void>(

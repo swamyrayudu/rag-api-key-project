@@ -58,17 +58,25 @@ function parseEvent(block: string): [event: string, data: unknown] {
   return [event.slice("event: ".length), JSON.parse(data.slice("data: ".length))];
 }
 
+/** Loading a page must end at some point. Not for changes: those may still succeed on the server. */
+const LOAD_TIMEOUT_MS = 20_000;
+
 async function send(path: string, options: Options, accept = "application/json"): Promise<Response> {
+  const isLoading = options.method === undefined;
   try {
     return await fetch(`/api/v1${path}`, {
       method: options.method ?? "GET",
+      ...(isLoading && { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS) }),
       headers: {
         Accept: accept,
         ...(options.body !== undefined && { "Content-Type": "application/json" }),
       },
       ...(options.body !== undefined && { body: JSON.stringify(options.body) }),
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new ApiError(0, "TIMEOUT", "The server took too long to answer. Please try again.");
+    }
     throw new ApiError(0, "NETWORK", "You seem to be offline. Check your connection and try again.");
   }
 }

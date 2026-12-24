@@ -42,6 +42,14 @@
     {
       "key": "ticket",
       "value": ""
+    },
+    {
+      "key": "apiKeyId",
+      "value": ""
+    },
+    {
+      "key": "apiKey",
+      "value": ""
     }
   ],
   "item": [
@@ -351,6 +359,188 @@
             "header": [],
             "url": "{{baseUrl}}/conversations/{{conversationId}}"
           }
+        }
+      ]
+    },
+    {
+      "name": "API keys and usage",
+      "item": [
+        {
+          "name": "List keys",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api-keys"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"succeeded\", () => pm.response.to.be.success);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create key",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman\"\n}"
+            },
+            "url": "{{baseUrl}}/api-keys"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"succeeded\", () => pm.response.to.be.success);",
+                  "const { apiKey, key } = pm.response.json();",
+                  "pm.collectionVariables.set(\"apiKeyId\", apiKey.id);",
+                  "pm.collectionVariables.set(\"apiKey\", key);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Usage and limits",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/usage"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"succeeded\", () => pm.response.to.be.success);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Request logs",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/request-logs"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"succeeded\", () => pm.response.to.be.success);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Billing",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/billing"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"succeeded\", () => pm.response.to.be.success);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Revoke key",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api-keys/{{apiKeyId}}/revoke"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"succeeded\", () => pm.response.to.be.success);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Public API",
+      "item": [
+        {
+          "name": "Ask with an API key",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{apiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What is this document about?\",\n  \"knowledgeBaseId\": \"{{kbId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/rag/query"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"succeeded\", () => pm.response.to.be.success);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Plans",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "url": "{{baseUrl}}/plans"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"succeeded\", () => pm.response.to.be.success);"
+                ]
+              }
+            }
+          ]
         }
       ]
     }

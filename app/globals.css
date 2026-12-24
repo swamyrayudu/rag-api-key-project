@@ -5,6 +5,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --color-succeeded: var(--succeeded);
+  --color-failed: var(--failed);
   --color-highlight: var(--highlight);
   --color-highlight-foreground: var(--highlight-foreground);
   --color-background: var(--background);
@@ -86,6 +88,9 @@
   /* Marks a citation, like a highlighter pen on paper. */
   --highlight: oklch(0.91 0.16 102);
   --highlight-foreground: oklch(0.32 0.06 95);
+  /* Charts. Checked for colour-blind readers against the card colour. */
+  --succeeded: #257de0;
+  --failed: #ec4647;
 }
 
 .dark {
@@ -122,6 +127,8 @@
   --sidebar-ring: oklch(0.556 0 0);
   --highlight: oklch(0.86 0.15 100);
   --highlight-foreground: oklch(0.25 0.05 95);
+  --succeeded: #338ced;
+  --failed: #eb6263;
 }
 
 @layer base {

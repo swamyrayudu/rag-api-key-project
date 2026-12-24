@@ -10,7 +10,7 @@ export const notFoundHandler: RequestHandler = (req) => {
 /** The one place where errors become HTTP responses. Unknown errors never leak their details. */
 export function errorHandler(logger: Logger): ErrorRequestHandler {
   return (err: unknown, _req, res, next) => {
-    const appError = toAppError(err);
+    const appError = outdatedDatabase(err) ?? toAppError(err);
     if (appError.status >= 500) logger.error({ err }, "Request failed");
     const error = { code: appError.code, message: appError.message, details: appError.details };
     if (res.headersSent) {
@@ -23,7 +23,17 @@ export function errorHandler(logger: Logger): ErrorRequestHandler {
   };
 }
 
-function toAppError(err: unknown): AppError {
+/** PostgreSQL codes for "table does not exist" and "column does not exist". */
+const MISSING_IN_DATABASE = ["42P01", "42703"];
+
+/** Tells a developer what to do. Visitors of the live site get the general message. */
+function outdatedDatabase(err: unknown): AppError | undefined {
+  const { cause } = (err ?? {}) as { cause?: { code?: string } };
+  if (process.env.NODE_ENV !== "development" || !MISSING_IN_DATABASE.includes(cause?.code ?? "")) return undefined;
+  return new AppError(500, "DATABASE_OUTDATED", "The database is missing the latest update. Run: npm run setup");
+}
+
+export function toAppError(err: unknown): AppError {
   if (err instanceof AppError) return err;
   // Errors from express.json(): malformed or oversized bodies.
   const type = (err as { type?: string } | null)?.type;

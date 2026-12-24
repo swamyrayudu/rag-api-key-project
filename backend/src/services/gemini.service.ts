@@ -1,4 +1,4 @@
-import { ApiError, FinishReason, GoogleGenAI, type Content } from "@google/genai";
+import { ApiError, FinishReason, GoogleGenAI, type Content, type GenerateContentResponseUsageMetadata } from "@google/genai";
 import { EMBEDDING_DIMENSIONS } from "../config/constants.ts";
 import { AppError } from "../utils/errors.ts";
 import { withRetry } from "../utils/retry.ts";
@@ -63,12 +63,20 @@ export class GeminiError extends AppError {
   }
 }
 
+export interface GeminiUsage {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
 interface GeminiOptions {
   apiKey: string;
   chatModel: string;
   fallbackChatModel: string;
   embeddingModel: string;
   maxOutputTokens: number;
+  /** Called for every request to Google, also failed ones. Must not throw. */
+  onUsage?: (usage: GeminiUsage) => void;
 }
 
 /** A person is waiting, so a model that does not start answering is given up on quickly. */
@@ -100,13 +108,15 @@ export class GeminiService implements Embedder, AnswerGenerator {
 
   /** Documents and questions are embedded differently, so that a question lands near its answer. */
   private async embed(texts: string[], taskType: "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY") {
-    const response = await this.call(() =>
-      this.ai.models.embedContent({
-        model: this.options.embeddingModel,
+    const model = this.options.embeddingModel;
+    const response = await this.call(() => {
+      this.options.onUsage?.({ model, inputTokens: 0, outputTokens: 0 }); // Google does not report tokens here
+      return this.ai.models.embedContent({
+        model,
         contents: texts,
         config: { taskType, outputDimensionality: EMBEDDING_DIMENSIONS, httpOptions: { timeout: 30_000 } },
-      }),
-    );
+      });
+    });
     const vectors = (response.embeddings ?? []).map((e) => e.values ?? []);
     if (vectors.length !== texts.length || vectors.some((v) => v.length !== EMBEDDING_DIMENSIONS)) {
       throw new GeminiError("configuration", 0, {
@@ -160,6 +170,7 @@ export class GeminiService implements Embedder, AnswerGenerator {
     let answer = "";
     let blockReason: string | undefined;
     let finishReason: FinishReason | undefined;
+    let tokens: GenerateContentResponseUsageMetadata | undefined;
     try {
       const stream = await this.ai.models.generateContentStream({
         model,
@@ -174,6 +185,7 @@ export class GeminiService implements Embedder, AnswerGenerator {
         clearTimeout(timer);
         timer = setTimeout(() => giveUp.abort(), NEXT_TEXT_TIMEOUT_MS);
         blockReason = chunk.promptFeedback?.blockReason ?? blockReason;
+        tokens = chunk.usageMetadata ?? tokens; // totals so far, so the last one counts
         finishReason = chunk.candidates?.[0]?.finishReason ?? finishReason;
         if (!chunk.text) continue;
         answer += chunk.text;
@@ -181,6 +193,11 @@ export class GeminiService implements Embedder, AnswerGenerator {
       }
     } finally {
       clearTimeout(timer);
+      this.options.onUsage?.({
+        model,
+        inputTokens: tokens?.promptTokenCount ?? 0,
+        outputTokens: (tokens?.candidatesTokenCount ?? 0) + (tokens?.thoughtsTokenCount ?? 0),
+      });
     }
     if (!answer.trim()) {
       const temporary = !blockReason && (!finishReason || finishReason === FinishReason.STOP);

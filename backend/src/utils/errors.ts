@@ -16,6 +16,8 @@ export const badRequest = (message: string, details?: unknown) =>
   new AppError(400, "BAD_REQUEST", message, details);
 export const unauthorized = (message = "Please sign in to continue.") =>
   new AppError(401, "UNAUTHORIZED", message);
+export const accountSuspended = () =>
+  new AppError(403, "ACCOUNT_SUSPENDED", "This account is suspended. Please contact support.");
 export const notFound = (what: string) => new AppError(404, "NOT_FOUND", `${what} was not found.`);
 export const conflict = (message: string) => new AppError(409, "CONFLICT", message);
 

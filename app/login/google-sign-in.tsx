@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 
 const ERRORS: Record<string, string> = {
   cancelled: "Sign-in was cancelled. You can try again whenever you are ready.",
+  suspended: "This account is suspended. Please contact support.",
   failed: "Google sign-in did not work. Please try again.",
 };
 

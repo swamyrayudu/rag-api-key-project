@@ -2,8 +2,9 @@ import cookieParser from "cookie-parser";
 import express, { type Express } from "express";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
-import { API_PREFIX, GOOGLE_CALLBACK_PATH } from "./config/constants.ts";
+import { API_PREFIX, GATEWAY_PREFIX, GOOGLE_CALLBACK_PATH, RAZORPAY_WEBHOOK_PATH } from "./config/constants.ts";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.ts";
+import { createGatewayRouter } from "./routes/gateway.ts";
 import { createApiRouter, type ApiDeps } from "./routes/index.ts";
 
 export function createApp(deps: ApiDeps): Express {
@@ -27,6 +28,10 @@ export function createApp(deps: ApiDeps): Express {
     res.set("Cache-Control", "no-store"); // responses are personal
     next();
   });
+  // Before the website's API, which accepts only signed-in people.
+  app.use(GATEWAY_PREFIX, createGatewayRouter(deps));
+  // Its signature covers the exact bytes, so this body must not be parsed as JSON first.
+  app.post(RAZORPAY_WEBHOOK_PATH, express.raw({ type: () => true, limit: "256kb" }), deps.billing.webhook);
   app.use(express.json({ limit: "100kb" })); // PDFs never pass through here
   app.use(cookieParser());
   app.get(GOOGLE_CALLBACK_PATH, deps.limits.auth, deps.auth.googleCallback);

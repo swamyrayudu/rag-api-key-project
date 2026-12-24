@@ -27,6 +27,15 @@ export class UserRepository {
     await this.db.update(users).set({ tokenVersion: sql`${users.tokenVersion} + 1` }).where(eq(users.id, id));
   }
 
+  async setStatus(id: string, status: User["status"]): Promise<User | undefined> {
+    return (await this.db.update(users).set({ status }).where(eq(users.id, id)).returning())[0];
+  }
+
+  /** An email address can belong to more than one Google account, so this returns all of them. */
+  async setRoleByEmail(email: string, role: User["role"]): Promise<User[]> {
+    return this.db.update(users).set({ role }).where(eq(users.email, email.toLowerCase())).returning();
+  }
+
   async delete(id: string): Promise<void> {
     await this.db.delete(users).where(eq(users.id, id));
   }

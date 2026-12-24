@@ -1,13 +1,13 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { User } from "../db/schema.ts";
 import type { UserRepository } from "../repositories/user.repository.ts";
-import { unauthorized } from "../utils/errors.ts";
+import { accountSuspended, unauthorized } from "../utils/errors.ts";
 import type { GoogleOAuth } from "./google-oauth.service.ts";
 import type { TokenService } from "./token.service.ts";
 
-export type PublicUser = Pick<User, "id" | "name" | "email" | "createdAt">;
+export type PublicUser = Pick<User, "id" | "name" | "email" | "role" | "createdAt">;
 
-const toPublic = ({ id, name, email, createdAt }: User): PublicUser => ({ id, name, email, createdAt });
+const toPublic = ({ id, name, email, role, createdAt }: User): PublicUser => ({ id, name, email, role, createdAt });
 const randomToken = () => randomBytes(32).toString("base64url");
 const DEFAULT_PAGE = "/dashboard";
 
@@ -46,6 +46,7 @@ export class AuthService {
       email: profile.email.toLowerCase(),
       name: profile.name.slice(0, 100),
     });
+    if (user.status === "suspended") throw accountSuspended();
     return { token: this.tokens.signSession(user.id, user.tokenVersion), next: saved.next };
   }
 
@@ -55,6 +56,7 @@ export class AuthService {
     if (!user || user.tokenVersion !== claims.ver) {
       throw unauthorized("Your session has expired. Please sign in again.");
     }
+    if (user.status === "suspended") throw accountSuspended();
     return toPublic(user);
   }
 

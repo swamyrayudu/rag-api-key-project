@@ -1,15 +1,23 @@
 "use client";
 
 import {
+  ActivityIcon,
+  BookOpenIcon,
+  ChartColumnIcon,
+  CreditCardIcon,
   FileTextIcon,
   HistoryIcon,
+  KeyRoundIcon,
   LayoutDashboardIcon,
   LibraryIcon,
   ListChecksIcon,
   LogOutIcon,
   MenuIcon,
   MessageSquarePlusIcon,
+  ScrollTextIcon,
   SettingsIcon,
+  ShieldIcon,
+  TerminalIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -30,6 +38,17 @@ const LINKS = [
   { href: "/history", label: "History", icon: HistoryIcon },
   { href: "/settings", label: "Settings", icon: SettingsIcon },
 ];
+
+const DEVELOPER_LINKS = [
+  { href: "/dashboard/api", label: "API overview", icon: ActivityIcon },
+  { href: "/dashboard/api-keys", label: "API keys", icon: KeyRoundIcon },
+  { href: "/dashboard/usage", label: "Usage", icon: ChartColumnIcon },
+  { href: "/dashboard/logs", label: "Request logs", icon: ScrollTextIcon },
+  { href: "/dashboard/playground", label: "Playground", icon: TerminalIcon },
+  { href: "/dashboard/billing", label: "Billing", icon: CreditCardIcon },
+  { href: "/docs", label: "API documentation", icon: BookOpenIcon },
+];
+const ADMIN_LINK = { href: "/admin", label: "Administration", icon: ShieldIcon };
 
 export function Sidebar() {
   return (
@@ -68,6 +87,22 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       active && "bg-sidebar-accent font-medium",
     );
 
+  const link = ({ href, label, icon: Icon }: (typeof LINKS)[number]) => {
+    // "/dashboard" is also the beginning of the developer pages' addresses.
+    const active = pathname === href || (href !== "/dashboard" && pathname.startsWith(`${href}/`));
+    return (
+      <Link key={href} href={href} onClick={onNavigate} aria-current={active ? "page" : undefined} className={row(active)}>
+        <Icon className="size-4 opacity-70" aria-hidden />
+        {label}
+        {href === "/processing" && pending > 0 && (
+          <span className="ml-auto rounded-full bg-highlight px-1.5 text-xs font-medium text-highlight-foreground tabular-nums">
+            {pending}
+          </span>
+        )}
+      </Link>
+    );
+  };
+
   async function signOut() {
     try {
       await api("/auth/logout", { method: "POST" });
@@ -83,24 +118,14 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       <Link href="/chat" onClick={onNavigate} className={cn(buttonVariants(), "w-full")}>
         <MessageSquarePlusIcon /> New question
       </Link>
-      <nav aria-label="Main" className="space-y-0.5">
-        {LINKS.map(({ href, label, icon: Icon }) => {
-          const active = pathname === href || pathname.startsWith(`${href}/`);
-          return (
-            <Link key={href} href={href} onClick={onNavigate} aria-current={active ? "page" : undefined} className={row(active)}>
-              <Icon className="size-4 opacity-70" aria-hidden />
-              {label}
-              {href === "/processing" && pending > 0 && (
-                <span className="ml-auto rounded-full bg-highlight px-1.5 text-xs font-medium text-highlight-foreground tabular-nums">
-                  {pending}
-                </span>
-              )}
-            </Link>
-          );
-        })}
-      </nav>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {recent.length > 0 && <p className="px-2.5 pb-1 text-xs text-muted-foreground">Recent conversations</p>}
+      <div className="-mx-3 min-h-0 flex-1 overflow-y-auto px-3">
+        <nav aria-label="Main" className="space-y-0.5">
+          {LINKS.map(link)}
+          <p className="px-2.5 pt-4 pb-1 text-xs text-muted-foreground">Developer API</p>
+          {DEVELOPER_LINKS.map(link)}
+          {me.data?.role === "admin" && link(ADMIN_LINK)}
+        </nav>
+        {recent.length > 0 && <p className="px-2.5 pt-4 pb-1 text-xs text-muted-foreground">Recent conversations</p>}
         {recent.map((c) => {
           const active = pathname === `/chat/${c.id}`;
           return (

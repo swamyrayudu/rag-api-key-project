@@ -1,20 +1,26 @@
+import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
+import RedisMock from "ioredis-mock";
+import type { Redis } from "ioredis";
 import request from "supertest";
 import { EMBEDDING_DIMENSIONS } from "../../src/config/constants.ts";
 import { parseEnv } from "../../src/config/env.ts";
 import { buildApp, createProcessor } from "../../src/container.ts";
 import type { Database } from "../../src/db/client.ts";
 import * as schema from "../../src/db/schema.ts";
+import { RazorpayClient } from "../../src/services/razorpay.service.ts";
 import type { DocumentQueue } from "../../src/services/document-queue.service.ts";
 import type { AnswerCache } from "../../src/services/answer-cache.service.ts";
 import type { Answer } from "../../src/services/answer.service.ts";
 import { normalize, type AnswerGenerator, type AnswerProgress, type Embedder, type GenerateInput } from "../../src/services/gemini.service.ts";
 import type { GoogleOAuth, GoogleProfile } from "../../src/services/google-oauth.service.ts";
+import { RedisQuotaStore } from "../../src/services/quota-store.service.ts";
 import type { FileStorage } from "../../src/services/storage.service.ts";
 import { createLogger } from "../../src/utils/logger.ts";
+import { razorpayTestConfig, startFakeRazorpay } from "./fake-razorpay.ts";
 
 export const testEnv = parseEnv({
   NODE_ENV: "test",
@@ -142,18 +148,31 @@ class RecordingQueue implements DocumentQueue {
 
 const noLimit = (_req: unknown, _res: unknown, next: () => void) => next();
 
-export async function createTestApp() {
+export async function createTestApp(logger = createLogger("silent")) {
   const { db, client } = await createTestDb();
+  // Runs the real Lua scripts inside this process. A "db" of its own keeps test files apart.
+  const redis = new RedisMock({ keyPrefix: `${randomUUID()}:` }) as unknown as Redis;
+  // Its clock jumps back and forth by up to a second, so scripts get the time of this computer instead.
+  const run = redis.eval.bind(redis) as (script: string, ...args: unknown[]) => Promise<unknown>;
+  redis.eval = ((script: string, ...args: unknown[]) => {
+    const now = Date.now();
+    const time = `{'${Math.floor(now / 1000)}', '${(now % 1000) * 1000}'}`;
+    return run(script.replaceAll("redis.call('TIME')", time), ...args);
+  }) as typeof redis.eval;
+  const razorpayServer = await startFakeRazorpay();
   const infra = {
     db,
+    redis,
+    quotaStore: new RedisQuotaStore(redis),
     storage: new MemoryStorage(),
     embedder: new WordEmbedder(),
     generator: new ScriptedGenerator(),
     answerCache: new MemoryAnswerCache(),
     google: new FakeGoogle(),
     queue: new RecordingQueue(),
-    limits: { auth: noLimit, ai: noLimit },
-    logger: createLogger("silent"),
+    razorpay: new RazorpayClient(razorpayTestConfig, razorpayServer.url),
+    limits: { auth: noLimit, ai: noLimit, gateway: noLimit, billing: noLimit },
+    logger,
   };
   const app = buildApp(testEnv, infra);
   const processor = createProcessor(testEnv, infra);
@@ -184,7 +203,11 @@ export async function createTestApp() {
     return agent.post("/api/v1/uploads/complete").send({ ticket: body.ticket });
   }
 
-  return { ...infra, app, client, processor, signIn, createKb, upload, close: () => client.close() };
+  const close = async () => {
+    await razorpayServer.close();
+    await client.close();
+  };
+  return { ...infra, razorpayServer, app, client, processor, signIn, createKb, upload, close };
 }
 
 export type TestApp = Awaited<ReturnType<typeof createTestApp>>;

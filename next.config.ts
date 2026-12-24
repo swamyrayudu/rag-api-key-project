@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   // These find files at run time, so they are loaded from node_modules instead of being bundled.
-  serverExternalPackages: ["bullmq", "ioredis", "pino", "pino-http", "unpdf"],
+  serverExternalPackages: ["bullmq", "ioredis", "pino", "pino-http", "razorpay", "unpdf"],
   async headers() {
     return [
       {
